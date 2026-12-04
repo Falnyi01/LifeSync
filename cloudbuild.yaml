@@ -32,4 +32,4 @@ options:
 
 substitutions:
   _REGION: us-central1
-  _AR_REPOSITORY: lifesync
+  _AR_REPOSITORY: gcr.io
