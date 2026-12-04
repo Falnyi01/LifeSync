@@ -3,13 +3,13 @@ steps:
     args:
       - build
       - -t
-      - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPOSITORY}/lifesync:$COMMIT_SHA
+      - ${_AR_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPOSITORY}/lifesync:$COMMIT_SHA
       - .
 
   - name: gcr.io/cloud-builders/docker
     args:
       - push
-      - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPOSITORY}/lifesync:$COMMIT_SHA
+      - ${_AR_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPOSITORY}/lifesync:$COMMIT_SHA
 
   - name: gcr.io/google.com/cloudsdktool/cloud-sdk
     entrypoint: gcloud
@@ -17,7 +17,7 @@ steps:
       - run
       - deploy
       - lifesync
-      - --image=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPOSITORY}/lifesync:$COMMIT_SHA
+      - --image=${_AR_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPOSITORY}/lifesync:$COMMIT_SHA
       - --project=$PROJECT_ID
       - --region=${_REGION}
       - --platform=managed
@@ -32,4 +32,5 @@ options:
 
 substitutions:
   _REGION: us-central1
+  _AR_REGION: us
   _AR_REPOSITORY: gcr.io
