@@ -1,6 +1,3 @@
-const STORAGE_KEY = "student-planner-events-v1";
-const CATEGORY_KEY = "student-planner-categories-v1";
-
 const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const fullDayNames = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const monthNames = [
@@ -24,36 +21,6 @@ const defaultCategoryOptions = [
   { value: "work", label: "Work" },
   { value: "personal", label: "Personal" },
   { value: "assignment", label: "Assignment" }
-];
-
-const defaultEvents = [
-  {
-    id: 1,
-    title: "Math Class",
-    date: "2026-09-28",
-    start: "09:00",
-    end: "10:30",
-    category: "class",
-    color: "#3b82f6"
-  },
-  {
-    id: 2,
-    title: "Study Group",
-    date: "2026-09-30",
-    start: "18:00",
-    end: "19:30",
-    category: "study",
-    color: "#22c55e"
-  },
-  {
-    id: 3,
-    title: "Work Shift",
-    date: "2026-10-02",
-    start: "17:00",
-    end: "20:00",
-    category: "work",
-    color: "#f59e0b"
-  }
 ];
 
 const state = {
@@ -85,53 +52,23 @@ const state = {
   weeklyEndHour: 22
 };
 
-function loadEvents() {
-  const saved = localStorage.getItem(STORAGE_KEY);
-
-  if (!saved) {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(defaultEvents));
-    return [...defaultEvents];
-  }
-
-  try {
-    const parsed = JSON.parse(saved);
-    return Array.isArray(parsed) && parsed.length ? parsed : [...defaultEvents];
-  } catch (error) {
-    console.error("Failed to read saved events.", error);
-    return [...defaultEvents];
-  }
+async function calendarRequest(url, method = "GET", body) {
+  const response = await fetch(url, { method, ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}) });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.message || "Calendar request failed.");
+  return result;
 }
-
-function loadCategories() {
-  const saved = localStorage.getItem(CATEGORY_KEY);
-
-  if (!saved) {
-    const defaults = defaultCategoryOptions.map((option) => ({
-      value: option.value,
-      label: option.label
-    }));
-    localStorage.setItem(CATEGORY_KEY, JSON.stringify(defaults));
-    return defaults;
+async function loadCalendar() {
+  const [events, categories] = await Promise.all([calendarRequest("/api/events"), calendarRequest("/api/categories")]);
+  if (!Array.isArray(events.events) || !Array.isArray(categories.categories)) {
+    throw new Error("Invalid calendar data received.");
   }
-
-  try {
-    const parsed = JSON.parse(saved);
-    if (!Array.isArray(parsed) || parsed.length === 0) {
-      return defaultCategoryOptions.map((option) => ({ value: option.value, label: option.label }));
-    }
-    return parsed;
-  } catch (error) {
-    console.error("Failed to read custom categories.", error);
-    return defaultCategoryOptions.map((option) => ({ value: option.value, label: option.label }));
-  }
+  state.events = events.events;
+  state.categories = categories.categories;
+  state.selectedCategories = new Set(getAllCategories().map(option => option.value));
 }
-
-function saveEvents() {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(state.events));
-}
-
-function saveCategories() {
-  localStorage.setItem(CATEGORY_KEY, JSON.stringify(state.categories));
+function escapeCalendarText(value) {
+  return String(value).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
 }
 
 function getAllCategories() {
@@ -219,7 +156,7 @@ function renderCategoryOptions() {
 
   const categories = getAllCategories();
   select.innerHTML = categories
-    .map((category) => `<option value="${category.value}">${category.label}</option>`)
+    .map((category) => `<option value="${category.value}">${escapeCalendarText(category.label)}</option>`)
     .join("");
 
   if (!categories.some((category) => category.value === "class")) {
@@ -668,7 +605,7 @@ function renderWeeklySummary() {
         <h3>Event time</h3>
         ${eventTotals.length ? eventTotals.map((item) => `
           <div class="summary-row">
-            <span>${item.title}</span>
+            <span>${escapeCalendarText(item.title)}</span>
             <strong>${formatDuration(item.duration)}</strong>
           </div>
         `).join("") : '<p class="summary-empty">No events in this week.</p>'}
@@ -734,7 +671,7 @@ function renderWeeklyPlanner() {
             class="category-toggle ${state.selectedCategories.has(option.value) ? "active" : ""}"
             data-category="${option.value}"
           >
-            ${option.label}
+            ${escapeCalendarText(option.label)}
           </button>
         `
       )
@@ -1044,22 +981,20 @@ function startEditEvent(eventId) {
   if (submitButton) submitButton.textContent = "Save Changes";
 }
 
-function deleteEvent(eventId) {
-  state.events = state.events.filter((event) => event.id !== eventId);
-  saveEvents();
-
-  if (state.editingEventId === eventId) {
-    resetForm();
-  }
-
-  render();
+async function deleteEvent(eventId) {
+  try {
+    await calendarRequest(`/api/events/${eventId}`, "DELETE");
+    state.events = state.events.filter(event => event.id !== eventId);
+    if (state.editingEventId === eventId) resetForm();
+    render();
+  } catch (error) { alert(error.message); }
 }
 
 function bindEventForm() {
   const form = document.getElementById("event-form");
   if (!form) return;
 
-  form.addEventListener("submit", (event) => {
+  form.addEventListener("submit", async (event) => {
     event.preventDefault();
 
     const title = document.getElementById("event-title").value.trim();
@@ -1081,35 +1016,23 @@ function bindEventForm() {
       return;
     }
 
-    if (customCategoryValue) {
-      const exists = state.categories.some((item) => item.value === customCategoryValue.toLowerCase().replace(/\s+/g, "-"));
-      if (!exists) {
-        const slug = customCategoryValue.toLowerCase().replace(/\s+/g, "-");
-        state.categories.push({ value: slug, label: customCategoryValue });
-        saveCategories();
+    const submitButton = form.querySelector('button[type="submit"]');
+    if (submitButton) submitButton.disabled = true;
+    try {
+      const value = customCategoryValue ? customCategoryValue.toLowerCase().replace(/[^a-z0-9_-]+/g, "-") : category;
+      if (customCategoryValue && !getAllCategories().some(item => item.value === value)) {
+        const result = await calendarRequest("/api/categories", "POST", { value, label: customCategoryValue });
+        state.categories.push(result.category);
+        state.selectedCategories.add(value);
       }
-    }
-
-    const eventData = {
-      id: state.editingEventId || Date.now(),
-      title,
-      category: customCategoryValue ? customCategoryValue.toLowerCase().replace(/\s+/g, "-") : category,
-      date,
-      start,
-      end,
-      color
-    };
-
-    if (state.editingEventId) {
-      state.events = state.events.map((event) => (event.id === state.editingEventId ? eventData : event));
-    } else {
-      state.events.push(eventData);
-    }
-
-    saveEvents();
-    resetForm();
-    setSelectedDate(new Date(`${date}T00:00:00`));
-    render();
+      const id = state.editingEventId;
+      const result = await calendarRequest(id ? `/api/events/${id}` : "/api/events", id ? "PUT" : "POST", { title, date, start, end, color, category: value });
+      if (id) state.events = state.events.map(event => event.id === id ? result.event : event);
+      else state.events.push(result.event);
+      resetForm();
+      setSelectedDate(new Date(`${date}T00:00:00`));
+      render();
+    } catch (error) { alert(error.message); } finally { if (submitButton) submitButton.disabled = false; }
   });
 
   document.getElementById("cancel-edit").addEventListener("click", () => {
@@ -2517,8 +2440,6 @@ function bindClassForm() {
 }
 
 function init() {
-  state.events = loadEvents();
-  state.categories = loadCategories();
   state.selectedCategories = new Set(getAllCategories().map((option) => option.value));
   state.todoSelectedDate = new Date();
   setSelectedDate(new Date());
@@ -2529,7 +2450,13 @@ function init() {
   bindSemesterForm();
   bindClassForm();
   bindCalendarControls();
-  bindEventForm();
+  const eventSubmit = document.querySelector('#event-form button[type="submit"]');
+  if (eventSubmit) eventSubmit.disabled = true;
+  loadCalendar().then(() => {
+    bindEventForm();
+    render();
+    if (eventSubmit) eventSubmit.disabled = false;
+  }).catch(error => { console.error(error); alert("Could not load calendar events. Please refresh."); });
   bindWeekPicker();
   bindTodoControls();
   render();

@@ -71,6 +71,44 @@ function createTasksTable(callback) {
   );
 }
 
+// NEW: Create calendar events and custom categories tables.
+function createCalendarTables(callback) {
+  database.run(
+    `CREATE TABLE IF NOT EXISTS events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL,
+      title TEXT NOT NULL,
+      date TEXT NOT NULL,
+      start_time TEXT NOT NULL,
+      end_time TEXT NOT NULL,
+      category TEXT NOT NULL,
+      color TEXT NOT NULL DEFAULT '#3b82f6',
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+      CHECK (end_time > start_time)
+    )`,
+    (error) => {
+      if (error) {
+        callback(error);
+        return;
+      }
+
+      database.run(
+        `CREATE TABLE IF NOT EXISTS categories (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          user_id INTEGER NOT NULL,
+          value TEXT NOT NULL,
+          label TEXT NOT NULL,
+          UNIQUE (user_id, value),
+          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        )`,
+        callback
+      );
+    }
+  );
+}
+
 function initializeDatabase() {
   return new Promise((resolve, reject) => {
     database.serialize(() => {
@@ -139,7 +177,24 @@ function initializeDatabase() {
                       }
 
                       if (columns.some((column) => column.name === "semester_id")) {
-                        createTasksTable((error) => error ? reject(error) : resolve(database));
+
+                        // UPDATED: Initialize tasks and calendar tables.
+                        createTasksTable((error) => {
+                          if (error) {
+                            reject(error);
+                            return;
+                          }
+
+                          createCalendarTables((error) => {
+                            if (error) {
+                              reject(error);
+                              return;
+                            }
+
+                            resolve(database);
+                          });
+                        });
+
                         return;
                       }
 
@@ -151,7 +206,22 @@ function initializeDatabase() {
                             return;
                           }
 
-                          createTasksTable((error) => error ? reject(error) : resolve(database));
+                          // UPDATED: Initialize tasks and calendar tables.
+                          createTasksTable((error) => {
+                            if (error) {
+                              reject(error);
+                              return;
+                            }
+
+                            createCalendarTables((error) => {
+                              if (error) {
+                                reject(error);
+                                return;
+                              }
+
+                              resolve(database);
+                            });
+                          });
                         }
                       );
                     });
