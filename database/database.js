@@ -1,11 +1,21 @@
 const path = require("node:path");
 const sqlite3 = require("sqlite3").verbose();
 
+// Allow deployments and tests to place the SQLite file elsewhere; local runs
+// keep it beside this module by default.
 const databasePath = process.env.LIFESYNC_DATABASE_PATH
   || path.join(__dirname, "lifesync.db");
+
+// Create the shared connection once so the rest of the app uses the same database.
 const database = new sqlite3.Database(databasePath);
 
+/**
+ * Creates the task table and brings older databases up to date with task fields
+ * added by later versions. The callback receives any schema or migration error.
+ */
 function createTasksTable(callback) {
+  // The CHECK constraints keep task and assignment date fields mutually exclusive.
+  // User deletion cascades to tasks; class deletion only removes the class link.
   database.run(
     `CREATE TABLE IF NOT EXISTS tasks (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -35,12 +45,16 @@ function createTasksTable(callback) {
         return;
       }
 
+      // Inspect the existing schema so this initializer can upgrade databases that
+      // were created before class links or completion tracking were introduced.
       database.all("PRAGMA table_info(tasks)", (error, columns) => {
         if (error) {
           callback(error);
           return;
         }
 
+        // Add completion tracking only when it is missing, making initialization
+        // safe to run repeatedly against both old and current databases.
         const ensureCompletedColumn = () => {
           if (columns.some((column) => column.name === "completed_at")) {
             callback(null);
@@ -55,6 +69,8 @@ function createTasksTable(callback) {
           return;
         }
 
+        // Add the optional class relationship before checking completion tracking;
+        // ON DELETE SET NULL preserves the task if its associated class is removed.
         database.run(
           "ALTER TABLE tasks ADD COLUMN class_id INTEGER REFERENCES classes(id) ON DELETE SET NULL",
           (error) => {
@@ -71,8 +87,12 @@ function createTasksTable(callback) {
   );
 }
 
-// NEW: Create calendar events and custom categories tables.
+/**
+ * Creates the user-owned calendar event and custom-category tables.
+ * The callback runs after both tables exist or receives the first schema error.
+ */
 function createCalendarTables(callback) {
+  // Calendar events must have a valid time range and are removed with their owner.
   database.run(
     `CREATE TABLE IF NOT EXISTS events (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -94,6 +114,8 @@ function createCalendarTables(callback) {
         return;
       }
 
+      // A category value is unique per user, so different accounts may use the
+      // same category name without sharing or conflicting with each other.
       database.run(
         `CREATE TABLE IF NOT EXISTS categories (
           id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -109,15 +131,24 @@ function createCalendarTables(callback) {
   );
 }
 
+/**
+ * Initializes the database in dependency order: users, semesters, classes, tasks,
+ * and calendar data. Resolves with the open connection after all schema work ends.
+ */
 function initializeDatabase() {
   return new Promise((resolve, reject) => {
+    // Serialize schema operations so tables and foreign keys exist before later
+    // tables reference them.
     database.serialize(() => {
+      // SQLite does not enforce foreign-key declarations unless enabled per connection.
       database.run("PRAGMA foreign_keys = ON", (error) => {
         if (error) {
           reject(error);
           return;
         }
 
+        // User records are the ownership root referenced by the other tables.
+        // NOCASE makes email uniqueness case-insensitive.
         database.run(
           `CREATE TABLE IF NOT EXISTS users (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -132,6 +163,8 @@ function initializeDatabase() {
               return;
             }
 
+            // Semesters are owned by a user; deleting one is handled separately
+            // from deleting its classes so class records can be retained.
             database.run(
               `CREATE TABLE IF NOT EXISTS semesters (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -149,6 +182,8 @@ function initializeDatabase() {
                   return;
                 }
 
+                // Classes belong to a user and may optionally belong to a semester.
+                // A deleted semester clears that link without deleting the class.
                 database.run(
                   `CREATE TABLE IF NOT EXISTS classes (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -170,6 +205,8 @@ function initializeDatabase() {
                       return;
                     }
 
+                    // Existing installations may predate semester support, so check
+                    // the class schema before deciding whether an ALTER TABLE is needed.
                     database.all("PRAGMA table_info(classes)", (error, columns) => {
                       if (error) {
                         reject(error);
@@ -178,7 +215,8 @@ function initializeDatabase() {
 
                       if (columns.some((column) => column.name === "semester_id")) {
 
-                        // UPDATED: Initialize tasks and calendar tables.
+                        // The class schema is current; finish initialization by
+                        // creating any task/calendar tables that are still missing.
                         createTasksTable((error) => {
                           if (error) {
                             reject(error);
@@ -206,7 +244,8 @@ function initializeDatabase() {
                             return;
                           }
 
-                          // UPDATED: Initialize tasks and calendar tables.
+                          // Add the semester relationship for older databases, then
+                          // create the remaining feature tables in dependency order.
                           createTasksTable((error) => {
                             if (error) {
                               reject(error);
@@ -237,6 +276,7 @@ function initializeDatabase() {
 }
 
 module.exports = {
+  // Export the shared connection for query modules and the initializer for startup.
   database,
   databasePath,
   initializeDatabase
