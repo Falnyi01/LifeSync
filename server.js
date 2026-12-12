@@ -77,6 +77,9 @@ function saveSession(currentSession) {
 }
 
 app.use(express.json({ limit: "10kb" }));
+if (process.env.NODE_ENV === "production") {
+  app.set("trust proxy", 1);
+}
 app.use(session({
   store: sessionStore,
   secret: getSessionSecret(),

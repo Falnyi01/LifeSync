@@ -3,9 +3,9 @@ name: LifeSync CI/CD
 
 on:
   push:
-    branches: [CI-CD]
+    branches: [main]
   pull_request:
-    branches: [CI-CD]
+    branches: [main]
 
 jobs:
   test:
@@ -28,7 +28,7 @@ jobs:
 
   deploy:
     needs: test
-    if: github.event_name == 'push' && github.ref == 'refs/heads/CI-CD'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
 
     steps:
