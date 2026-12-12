@@ -456,10 +456,6 @@ app.post("/api/login", async (request, response) => {
 
     console.log("User found:", Boolean(user));
 
-    if (user) {
-      console.log("Password matches:",
-        await verifyPassword(password, user.password_hash));
-    }
     if (!user || !(await verifyPassword(password, user.password_hash))) {
       return response.status(401).json({ message: "Email or password is incorrect." });
     }
