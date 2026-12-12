@@ -949,6 +949,7 @@ function resetForm() {
   document.getElementById("event-color").value = "#3b82f6";
   document.getElementById("custom-category").value = "";
   document.getElementById("cancel-edit").classList.add("hidden");
+  document.getElementById("delete-event").classList.add("hidden");
   state.editingEventId = null;
   const submitButton = form.querySelector(".primary-button");
   if (submitButton) submitButton.textContent = "Add Event";
@@ -977,6 +978,7 @@ function startEditEvent(eventId) {
   }
 
   document.getElementById("cancel-edit").classList.remove("hidden");
+  document.getElementById("delete-event").classList.remove("hidden");
   const submitButton = document.querySelector("#event-form .primary-button");
   if (submitButton) submitButton.textContent = "Save Changes";
 }
@@ -993,6 +995,12 @@ async function deleteEvent(eventId) {
 function bindEventForm() {
   const form = document.getElementById("event-form");
   if (!form) return;
+
+  document.getElementById("delete-event").addEventListener("click", () => {
+    if (state.editingEventId !== null) {
+      deleteEvent(state.editingEventId);
+    }
+  });
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -1409,6 +1417,7 @@ function startEditTodo(todoId) {
   renderAssignmentClassOptions();
   toggleAssignmentFields();
   document.getElementById("todo-cancel-edit").classList.remove("hidden");
+  document.getElementById("todo-delete-button").classList.remove("hidden");
   if (shouldOpenTodoTab) {
     render();
   }
@@ -1427,6 +1436,7 @@ function resetTodoForm() {
   document.getElementById("todo-class-id").value = "";
   toggleAssignmentFields();
   document.getElementById("todo-cancel-edit").classList.add("hidden");
+  document.getElementById("todo-delete-button").classList.add("hidden");
 }
 
 async function updateTodoCompletion(todoId, isCompleted) {
@@ -1477,10 +1487,11 @@ function markTodoIncomplete(todoId) {
 }
 
 function deleteTodo(todoId) {
-  const item = state.todos.find((entry) => entry.id === todoId);
-  if (!item) return;
+  const itemExists = state.todos.some((entry) => entry.id === todoId)
+    || state.completedTodos.some((entry) => entry.id === todoId);
+  if (!itemExists) return;
 
-  fetch(`/api/tasks/${todoId}`, { method: "DELETE" })
+  return fetch(`/api/tasks/${todoId}`, { method: "DELETE" })
     .then(async (response) => {
       const result = await response.json();
       if (!response.ok) {
@@ -1488,6 +1499,8 @@ function deleteTodo(todoId) {
       }
 
       state.todos = state.todos.filter((entry) => entry.id !== todoId);
+      state.completedTodos = state.completedTodos.filter((entry) => entry.id !== todoId);
+      if (state.todoEditingId === todoId) resetTodoForm();
       render();
       setTodoMessage(result.message, "success");
     })
@@ -1611,7 +1624,13 @@ function renderTodoList() {
           reopenButton.className = "todo-button";
           reopenButton.textContent = "Mark incomplete";
           reopenButton.addEventListener("click", () => markTodoIncomplete(item.id));
-          actions.appendChild(reopenButton);
+
+          const deleteButton = document.createElement("button");
+          deleteButton.type = "button";
+          deleteButton.className = "todo-button";
+          deleteButton.textContent = "Delete";
+          deleteButton.addEventListener("click", () => deleteTodo(item.id));
+          actions.append(reopenButton, deleteButton);
 
           row.append(text, actions);
           items.appendChild(row);
@@ -1725,6 +1744,7 @@ function bindTodoControls() {
   const todoClassSelect = document.getElementById("todo-class-id");
   const todoForm = document.getElementById("todo-form");
   const todoCancelEdit = document.getElementById("todo-cancel-edit");
+  const todoDeleteButton = document.getElementById("todo-delete-button");
 
   if (todoType) {
     todoType.addEventListener("change", () => {
@@ -1885,6 +1905,14 @@ function bindTodoControls() {
         setTodoMessage(error.message || "Could not save the task.", "error");
       } finally {
         if (submitButton) submitButton.disabled = false;
+      }
+    });
+  }
+
+  if (todoDeleteButton) {
+    todoDeleteButton.addEventListener("click", () => {
+      if (state.todoEditingId !== null) {
+        deleteTodo(state.todoEditingId);
       }
     });
   }
