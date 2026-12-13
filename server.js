@@ -75,6 +75,9 @@ function saveSession(currentSession) {
     currentSession.save((error) => error ? reject(error) : resolve());
   });
 }
+app.get("/healthz", (request, response) => {
+  response.status(200).json({ status: "ok" });
+});
 
 app.use(express.json({ limit: "10kb" }));
 if (process.env.NODE_ENV === "production") {
