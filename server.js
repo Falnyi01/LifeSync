@@ -75,6 +75,9 @@ function saveSession(currentSession) {
     currentSession.save((error) => error ? reject(error) : resolve());
   });
 }
+app.get("/healthz", (request, response) => {
+  response.status(200).json({ status: "ok" });
+});
 
 app.use(express.json({ limit: "10kb" }));
 if (process.env.NODE_ENV === "production") {
@@ -1019,6 +1022,300 @@ app.delete("/api/classes/:id", requireApiLogin, async (request, response) => {
   } catch (error) {
     console.error("Class deletion failed:", error);
     return response.status(500).json({ message: "Unable to delete the class right now." });
+  }
+});
+
+// ==========================================
+// Calendar Events and Custom Categories
+// ==========================================
+
+// Validate calendar event details.
+function getEventDetails(body) {
+  const details = body || {};
+  const title = typeof details.title === "string"
+    ? details.title.trim() : "";
+  const { date, start, end, category, color } = details;
+  const timePattern = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+
+  if (!title || title.length > 100) {
+    return { error: "Enter a title of 1 to 100 characters." };
+  }
+
+  if (!isValidDateString(date)) {
+    return { error: "Enter a valid event date." };
+  }
+
+  if (!timePattern.test(start) || !timePattern.test(end) || start >= end) {
+    return { error: "Enter valid start and end times." };
+  }
+
+  if (typeof category !== "string" ||
+      !/^[a-z0-9-]{1,100}$/.test(category)) {
+    return { error: "Enter a valid category." };
+  }
+
+  if (typeof color !== "string" ||
+      !/^#[a-fA-F0-9]{6}$/.test(color)) {
+    return { error: "Enter a valid event color." };
+  }
+
+  return { title, date, start, end, category, color };
+}
+
+// Database helper functions.
+function calendarQuery(sql, params) {
+  return new Promise((resolve, reject) => {
+    database.all(sql, params, (error, rows) => {
+      error ? reject(error) : resolve(rows);
+    });
+  });
+}
+
+function calendarRun(sql, params) {
+  return new Promise((resolve, reject) => {
+    database.run(sql, params, function (error) {
+      if (error) {
+        reject(error);
+        return;
+      }
+
+      resolve({
+        id: this.lastID,
+        changes: this.changes
+      });
+    });
+  });
+}
+
+// Check that the category belongs to the current user.
+async function isCalendarCategoryValid(userId, category) {
+  const defaults = ["class", "study", "work", "personal", "assignment"];
+
+  if (defaults.includes(category)) {
+    return true;
+  }
+
+  const categories = await calendarQuery(
+    "SELECT id FROM categories WHERE user_id = ? AND value = ?",
+    [userId, category]
+  );
+
+  return categories.length > 0;
+}
+
+// GET: Retrieve calendar events.
+app.get("/api/events", requireApiLogin, async (request, response) => {
+  try {
+    const events = await calendarQuery(
+      `SELECT id, title, date, start_time AS start,
+              end_time AS end, category, color
+       FROM events
+       WHERE user_id = ?
+       ORDER BY date, start_time`,
+      [request.session.userId]
+    );
+
+    return response.json({ events });
+  } catch (error) {
+    console.error("Event list failed:", error);
+    return response.status(500).json({
+      message: "Unable to load events."
+    });
+  }
+});
+
+// POST: Create a calendar event.
+app.post("/api/events", requireApiLogin, async (request, response) => {
+  const details = getEventDetails(request.body);
+
+  if (details.error) {
+    return response.status(400).json({ message: details.error });
+  }
+
+  try {
+    if (!(await isCalendarCategoryValid(
+      request.session.userId, details.category
+    ))) {
+      return response.status(400).json({
+        message: "Choose a valid category."
+      });
+    }
+
+    const result = await calendarRun(
+      `INSERT INTO events
+       (user_id, title, date, start_time, end_time, category, color)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [
+        request.session.userId,
+        details.title,
+        details.date,
+        details.start,
+        details.end,
+        details.category,
+        details.color
+      ]
+    );
+
+    return response.status(201).json({
+      message: "Event created successfully.",
+      event: { id: result.id, ...details }
+    });
+  } catch (error) {
+    console.error("Event creation failed:", error);
+    return response.status(500).json({
+      message: "Unable to create event."
+    });
+  }
+});
+
+// PUT: Update a calendar event.
+app.put("/api/events/:id", requireApiLogin, async (request, response) => {
+  const id = getPositiveId(request.params.id);
+  const details = getEventDetails(request.body);
+
+  if (!id || details.error) {
+    return response.status(400).json({
+      message: details.error || "Invalid event ID."
+    });
+  }
+
+  try {
+    if (!(await isCalendarCategoryValid(
+      request.session.userId, details.category
+    ))) {
+      return response.status(400).json({
+        message: "Choose a valid category."
+      });
+    }
+
+    const result = await calendarRun(
+      `UPDATE events
+       SET title = ?, date = ?, start_time = ?, end_time = ?,
+           category = ?, color = ?, updated_at = datetime('now')
+       WHERE id = ? AND user_id = ?`,
+      [
+        details.title,
+        details.date,
+        details.start,
+        details.end,
+        details.category,
+        details.color,
+        id,
+        request.session.userId
+      ]
+    );
+
+    if (!result.changes) {
+      return response.status(404).json({
+        message: "Event not found."
+      });
+    }
+
+    return response.json({
+      message: "Event updated successfully.",
+      event: { id, ...details }
+    });
+  } catch (error) {
+    console.error("Event update failed:", error);
+    return response.status(500).json({
+      message: "Unable to update event."
+    });
+  }
+});
+
+// DELETE: Remove a calendar event.
+app.delete("/api/events/:id", requireApiLogin, async (request, response) => {
+  const id = getPositiveId(request.params.id);
+
+  if (!id) {
+    return response.status(400).json({
+      message: "Invalid event ID."
+    });
+  }
+
+  try {
+    const result = await calendarRun(
+      "DELETE FROM events WHERE id = ? AND user_id = ?",
+      [id, request.session.userId]
+    );
+
+    if (!result.changes) {
+      return response.status(404).json({
+        message: "Event not found."
+      });
+    }
+
+    return response.json({
+      message: "Event deleted successfully."
+    });
+  } catch (error) {
+    console.error("Event deletion failed:", error);
+    return response.status(500).json({
+      message: "Unable to delete event."
+    });
+  }
+});
+
+// GET: Retrieve custom categories.
+app.get("/api/categories", requireApiLogin, async (request, response) => {
+  try {
+    const categories = await calendarQuery(
+      `SELECT id, value, label FROM categories
+       WHERE user_id = ?
+       ORDER BY label`,
+      [request.session.userId]
+    );
+
+    return response.json({ categories });
+  } catch (error) {
+    console.error("Category list failed:", error);
+    return response.status(500).json({
+      message: "Unable to load categories."
+    });
+  }
+});
+
+// POST: Create a custom category.
+app.post("/api/categories", requireApiLogin, async (request, response) => {
+  const label = typeof request.body?.label === "string"
+    ? request.body.label.trim() : "";
+
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9 -]{0,99}$/.test(label)) {
+    return response.status(400).json({
+      message: "Enter a valid category name."
+    });
+  }
+
+  const value = label.toLowerCase().replace(/\s+/g, "-");
+  const defaults = ["class", "study", "work", "personal", "assignment"];
+
+  if (defaults.includes(value)) {
+    return response.status(409).json({
+      message: "Category already exists."
+    });
+  }
+
+  try {
+    const result = await calendarRun(
+      "INSERT INTO categories (user_id, value, label) VALUES (?, ?, ?)",
+      [request.session.userId, value, label]
+    );
+
+    return response.status(201).json({
+      message: "Category created successfully.",
+      category: { id: result.id, value, label }
+    });
+  } catch (error) {
+    if (error.code === "SQLITE_CONSTRAINT") {
+      return response.status(409).json({
+        message: "Category already exists."
+      });
+    }
+
+    console.error("Category creation failed:", error);
+    return response.status(500).json({
+      message: "Unable to create category."
+    });
   }
 });
 

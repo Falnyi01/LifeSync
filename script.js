@@ -1,6 +1,4 @@
-const STORAGE_KEY = "student-planner-events-v1";
-const CATEGORY_KEY = "student-planner-categories-v1";
-
+// Display labels shared by the calendar, weekly planner, and date-grouped task lists.
 const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const fullDayNames = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const monthNames = [
@@ -18,6 +16,7 @@ const monthNames = [
   "December"
 ];
 
+// Categories always available to calendar events, even when no custom categories exist.
 const defaultCategoryOptions = [
   { value: "class", label: "Class" },
   { value: "study", label: "Study" },
@@ -26,36 +25,8 @@ const defaultCategoryOptions = [
   { value: "assignment", label: "Assignment" }
 ];
 
-const defaultEvents = [
-  {
-    id: 1,
-    title: "Math Class",
-    date: "2026-09-28",
-    start: "09:00",
-    end: "10:30",
-    category: "class",
-    color: "#3b82f6"
-  },
-  {
-    id: 2,
-    title: "Study Group",
-    date: "2026-09-30",
-    start: "18:00",
-    end: "19:30",
-    category: "study",
-    color: "#22c55e"
-  },
-  {
-    id: 3,
-    title: "Work Shift",
-    date: "2026-10-02",
-    start: "17:00",
-    end: "20:00",
-    category: "work",
-    color: "#f59e0b"
-  }
-];
-
+// Client-side view model for the calendar, task manager, semesters, and classes.
+// Render functions read this object, while form handlers and API responses keep it current.
 const state = {
   activeTab: "calendar",
   view: "month",
@@ -85,59 +56,43 @@ const state = {
   weeklyEndHour: 22
 };
 
-function loadEvents() {
-  const saved = localStorage.getItem(STORAGE_KEY);
-
-  if (!saved) {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(defaultEvents));
-    return [...defaultEvents];
+/**
+ * Sends a JSON request to a calendar endpoint and converts unsuccessful responses
+ * into errors that the calling form or action can display.
+ */
+async function calendarRequest(url, method = "GET", body) {
+  const response = await fetch(url, { method, ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}) });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.message || "Calendar request failed.");
+  return result;
+}
+/**
+ * Loads events and custom categories together before rendering the calendar.
+ * The selected-category set is initialized to include every available category.
+ */
+async function loadCalendar() {
+  const [events, categories] = await Promise.all([calendarRequest("/api/events"), calendarRequest("/api/categories")]);
+  if (!Array.isArray(events.events) || !Array.isArray(categories.categories)) {
+    throw new Error("Invalid calendar data received.");
   }
-
-  try {
-    const parsed = JSON.parse(saved);
-    return Array.isArray(parsed) && parsed.length ? parsed : [...defaultEvents];
-  } catch (error) {
-    console.error("Failed to read saved events.", error);
-    return [...defaultEvents];
-  }
+  state.events = events.events;
+  state.categories = categories.categories;
+  state.selectedCategories = new Set(getAllCategories().map(option => option.value));
+}
+/**
+ * Escapes text before inserting it into HTML strings, preventing category or event
+ * text from being interpreted as markup.
+ */
+function escapeCalendarText(value) {
+  return String(value).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
 }
 
-function loadCategories() {
-  const saved = localStorage.getItem(CATEGORY_KEY);
-
-  if (!saved) {
-    const defaults = defaultCategoryOptions.map((option) => ({
-      value: option.value,
-      label: option.label
-    }));
-    localStorage.setItem(CATEGORY_KEY, JSON.stringify(defaults));
-    return defaults;
-  }
-
-  try {
-    const parsed = JSON.parse(saved);
-    if (!Array.isArray(parsed) || parsed.length === 0) {
-      return defaultCategoryOptions.map((option) => ({ value: option.value, label: option.label }));
-    }
-    return parsed;
-  } catch (error) {
-    console.error("Failed to read custom categories.", error);
-    return defaultCategoryOptions.map((option) => ({ value: option.value, label: option.label }));
-  }
-}
-
-function saveEvents() {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(state.events));
-}
-
-function saveCategories() {
-  localStorage.setItem(CATEGORY_KEY, JSON.stringify(state.categories));
-}
-
+/** Combines built-in categories with custom categories without duplicating defaults. */
 function getAllCategories() {
   return [...defaultCategoryOptions, ...state.categories.filter((category) => !defaultCategoryOptions.some((defaultOption) => defaultOption.value === category.value))];
 }
 
+/** Returns the standard display color for a category, with blue as the fallback. */
 function getCategoryColor(categoryValue) {
   const palette = {
     class: "#3b82f6",
@@ -150,6 +105,10 @@ function getCategoryColor(categoryValue) {
   return palette[categoryValue] || "#3b82f6";
 }
 
+/**
+ * Returns a new Date for the Monday at the start of the supplied date's week.
+ * The input is not modified, and the returned date is normalized to midnight.
+ */
 function getStartOfWeek(date) {
   const copy = new Date(date);
   const day = (copy.getDay() + 6) % 7;
@@ -158,6 +117,7 @@ function getStartOfWeek(date) {
   return copy;
 }
 
+/** Formats a local Date as the YYYY-MM-DD value expected by date inputs and APIs. */
 function formatDateForInput(date) {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, "0");
@@ -165,6 +125,7 @@ function formatDateForInput(date) {
   return `${year}-${month}-${day}`;
 }
 
+/** Formats a date as a user-facing weekday, month, and day label. */
 function formatDayLabel(date) {
   return new Intl.DateTimeFormat("en-US", {
     weekday: "long",
@@ -173,6 +134,7 @@ function formatDayLabel(date) {
   }).format(date);
 }
 
+/** Converts a 24-hour HH:mm value into a readable 12-hour time label. */
 function formatTime(time) {
   if (!time) return "";
 
@@ -182,6 +144,7 @@ function formatTime(time) {
   return `${normalizedHour}:${String(minutes).padStart(2, "0")} ${suffix}`;
 }
 
+/** Builds consistent event colors, honoring a saved custom color when present. */
 function getEventDisplayStyles(event) {
   const color = event.color || getCategoryColor(event.category);
   return {
@@ -191,6 +154,10 @@ function getEventDisplayStyles(event) {
   };
 }
 
+/**
+ * Updates the selected calendar day and its containing week, then synchronizes
+ * the event form's date input with that selection.
+ */
 function setSelectedDate(date) {
   state.selectedDate = new Date(date.getFullYear(), date.getMonth(), date.getDate());
   state.weekStart = getStartOfWeek(state.selectedDate);
@@ -201,6 +168,7 @@ function setSelectedDate(date) {
   }
 }
 
+/** Refreshes the header label that always displays today's date. */
 function renderCurrentDateLabel() {
   const label = document.getElementById("current-date-label");
   if (!label) return;
@@ -213,13 +181,14 @@ function renderCurrentDateLabel() {
   }).format(new Date());
 }
 
+/** Rebuilds the event form's category selector from built-in and custom options. */
 function renderCategoryOptions() {
   const select = document.getElementById("event-category");
   if (!select) return;
 
   const categories = getAllCategories();
   select.innerHTML = categories
-    .map((category) => `<option value="${category.value}">${category.label}</option>`)
+    .map((category) => `<option value="${category.value}">${escapeCalendarText(category.label)}</option>`)
     .join("");
 
   if (!categories.some((category) => category.value === "class")) {
@@ -229,6 +198,7 @@ function renderCategoryOptions() {
   }
 }
 
+/** Populates the month selector and selects the month currently being viewed. */
 function renderMonthSelect() {
   const select = document.getElementById("month-select");
   if (!select) return;
@@ -240,6 +210,7 @@ function renderMonthSelect() {
   select.value = String(state.currentDate.getMonth());
 }
 
+/** Populates a rolling year range around the current year for calendar navigation. */
 function renderYearSelect() {
   const select = document.getElementById("year-select");
   if (!select) return;
@@ -255,6 +226,7 @@ function renderYearSelect() {
   select.value = String(state.currentDate.getFullYear());
 }
 
+/** Updates the visible month-and-year heading for the calendar view. */
 function renderPeriodLabel() {
   const label = document.getElementById("period-label");
   if (!label) return;
@@ -262,6 +234,10 @@ function renderPeriodLabel() {
   label.textContent = `${monthNames[state.currentDate.getMonth()]} ${state.currentDate.getFullYear()}`;
 }
 
+/**
+ * Collects saved events, recurring class meetings, and task reminders for one day,
+ * then orders them by start time for consistent display.
+ */
 function getEventsForDate(dateString) {
   const classEvents = getClassEventsForDate(dateString);
   const taskEvents = getTodoCalendarEventsForDate(dateString);
@@ -271,6 +247,10 @@ function getEventsForDate(dateString) {
     .sort((a, b) => a.start.localeCompare(b.start));
 }
 
+/**
+ * Expands recurring class records into read-only calendar entries when the date
+ * falls inside the class's semester and matches one of its meeting days.
+ */
 function getClassEventsForDate(dateString) {
   const date = new Date(`${dateString}T00:00:00`);
   const weekday = fullDayNames[date.getDay()];
@@ -296,6 +276,7 @@ function getClassEventsForDate(dateString) {
     }));
 }
 
+/** Converts tasks displayed on a date into all-day calendar entries. */
 function getTodoCalendarEventsForDate(dateString) {
   return state.todos
     .filter((item) => getTodoDisplayDate(item) === dateString)
@@ -317,6 +298,10 @@ function getTodoCalendarEventsForDate(dateString) {
     }));
 }
 
+/**
+ * Collects saved events and generated class/task entries across an inclusive date
+ * range, then sorts the combined list chronologically.
+ */
 function getEventsForRange(startDate, endDate) {
   const events = state.events.filter((event) => event.date >= startDate && event.date <= endDate);
   const date = new Date(`${startDate}T00:00:00`);
@@ -331,6 +316,10 @@ function getEventsForRange(startDate, endDate) {
   return events.sort((a, b) => a.date.localeCompare(b.date) || a.start.localeCompare(b.start));
 }
 
+/**
+ * Creates the compact event control used in month cells. Saved events and tasks
+ * are clickable; recurring class meetings remain display-only.
+ */
 function buildEventPill(event) {
   const styles = getEventDisplayStyles(event);
   const isReadOnlyClass = event.classId && !event.isTodo;
@@ -357,6 +346,10 @@ function buildEventPill(event) {
   return pill;
 }
 
+/**
+ * Draws a six-week month grid, including adjacent-month dates so every month view
+ * has a consistent layout and selectable day cells.
+ */
 function renderMonthCalendar() {
   const monthCalendar = document.getElementById("month-calendar");
   if (!monthCalendar) return;
@@ -427,6 +420,7 @@ function renderMonthCalendar() {
   monthCalendar.appendChild(monthGrid);
 }
 
+/** Renders the selected week as seven day columns with category-filtered events. */
 function renderWeekCalendar() {
   const weekContainer = document.getElementById("week-calendar");
   if (!weekContainer) return;
@@ -472,6 +466,7 @@ function renderWeekCalendar() {
   weekContainer.appendChild(weekGrid);
 }
 
+/** Renders all events for the currently selected day in the day-view panel. */
 function renderDayView() {
   const dayContainer = document.getElementById("day-calendar");
   if (!dayContainer) return;
@@ -503,6 +498,10 @@ function renderDayView() {
   dayContainer.appendChild(content);
 }
 
+/**
+ * Creates the detailed event card shared by day, week, and planner views.
+ * Recurring class meetings are read-only; saved events and tasks expose actions.
+ */
 function createEventCard(event) {
   const card = document.createElement("div");
   const styles = getEventDisplayStyles(event);
@@ -577,6 +576,7 @@ function createEventCard(event) {
   return card;
 }
 
+/** Converts a non-negative minute count into a compact hours-and-minutes label. */
 function formatDuration(minutes) {
   const totalMinutes = Math.max(0, minutes);
   const hours = Math.floor(totalMinutes / 60);
@@ -588,6 +588,7 @@ function formatDuration(minutes) {
   return "0m";
 }
 
+/** Builds Date objects for each of the seven days starting at state.weekStart. */
 function getVisibleWeekDates() {
   const dates = [];
   for (let i = 0; i < 7; i += 1) {
@@ -598,6 +599,7 @@ function getVisibleWeekDates() {
   return dates;
 }
 
+/** Returns all events in the selected week that pass the active category filters. */
 function getFilteredWeeklyEvents() {
   const weekStartKey = formatDateForInput(state.weekStart);
   const weekEndDate = new Date(state.weekStart);
@@ -608,12 +610,17 @@ function getFilteredWeeklyEvents() {
     .filter((event) => state.selectedCategories.has(event.category));
 }
 
+/** Calculates the full scheduled duration between two HH:mm event times. */
 function getExactDurationMinutes(startTime, endTime) {
   const startMinutes = timeToMinutes(startTime);
   const endMinutes = timeToMinutes(endTime);
   return Math.max(0, endMinutes - startMinutes);
 }
 
+/**
+ * Calculates only the portion of an event that overlaps the planner's visible
+ * hours, so off-screen time does not reduce the displayed free-time total.
+ */
 function getEventMinutesWithinRange(event, startHour, endHour) {
   const eventStart = timeToMinutes(event.start);
   const eventEnd = timeToMinutes(event.end);
@@ -624,6 +631,10 @@ function getEventMinutesWithinRange(event, startHour, endHour) {
   return Math.max(0, overlapEnd - overlapStart);
 }
 
+/**
+ * Recalculates event, scheduled, free, and available time for the selected week.
+ * Task reminders are excluded because they do not reserve a scheduled time slot.
+ */
 function renderWeeklySummary() {
   const summaryContainer = document.getElementById("weekly-summary");
   if (!summaryContainer) return;
@@ -668,7 +679,7 @@ function renderWeeklySummary() {
         <h3>Event time</h3>
         ${eventTotals.length ? eventTotals.map((item) => `
           <div class="summary-row">
-            <span>${item.title}</span>
+            <span>${escapeCalendarText(item.title)}</span>
             <strong>${formatDuration(item.duration)}</strong>
           </div>
         `).join("") : '<p class="summary-empty">No events in this week.</p>'}
@@ -706,6 +717,10 @@ function renderWeeklySummary() {
   `;
 }
 
+/**
+ * Draws the time-grid planner and its filters. Timed entries are clipped to the
+ * visible hour range, while task reminders are placed in the all-day row.
+ */
 function renderWeeklyPlanner() {
   const weekPicker = document.getElementById("week-picker");
   if (weekPicker) {
@@ -734,7 +749,7 @@ function renderWeeklyPlanner() {
             class="category-toggle ${state.selectedCategories.has(option.value) ? "active" : ""}"
             data-category="${option.value}"
           >
-            ${option.label}
+            ${escapeCalendarText(option.label)}
           </button>
         `
       )
@@ -869,6 +884,10 @@ function renderWeeklyPlanner() {
   renderWeeklySummary();
 }
 
+/**
+ * Synchronizes panel visibility and rebuilds the visible calendar, planner,
+ * task, class, and semester content from the current client-side state.
+ */
 function render() {
   renderCurrentDateLabel();
   renderMonthSelect();
@@ -932,6 +951,10 @@ function render() {
   }
 }
 
+/**
+ * Connects calendar navigation, month/year selectors, and view buttons to state.
+ * Each interaction updates the relevant date and then redraws the calendar.
+ */
 function bindCalendarControls() {
   document.getElementById("prev-period").addEventListener("click", () => {
     if (state.view === "month") {
@@ -993,6 +1016,7 @@ function bindCalendarControls() {
   });
 }
 
+/** Switches between the app's primary panels and refreshes their rendered state. */
 function bindTabs() {
   document.querySelectorAll(".tab-button").forEach((button) => {
     button.addEventListener("click", () => {
@@ -1002,6 +1026,10 @@ function bindTabs() {
   });
 }
 
+/**
+ * Clears the event editor and restores its add-mode labels, controls, and default
+ * values so stale edit data cannot be submitted for a later event.
+ */
 function resetForm() {
   const form = document.getElementById("event-form");
   if (!form) return;
@@ -1012,11 +1040,13 @@ function resetForm() {
   document.getElementById("event-color").value = "#3b82f6";
   document.getElementById("custom-category").value = "";
   document.getElementById("cancel-edit").classList.add("hidden");
+  document.getElementById("delete-event").classList.add("hidden");
   state.editingEventId = null;
   const submitButton = form.querySelector(".primary-button");
   if (submitButton) submitButton.textContent = "Add Event";
 }
 
+/** Loads a saved event into the form and reveals controls available only in edit mode. */
 function startEditEvent(eventId) {
   const event = state.events.find((entry) => entry.id === eventId);
   if (!event) return;
@@ -1040,26 +1070,36 @@ function startEditEvent(eventId) {
   }
 
   document.getElementById("cancel-edit").classList.remove("hidden");
+  document.getElementById("delete-event").classList.remove("hidden");
   const submitButton = document.querySelector("#event-form .primary-button");
   if (submitButton) submitButton.textContent = "Save Changes";
 }
 
-function deleteEvent(eventId) {
-  state.events = state.events.filter((event) => event.id !== eventId);
-  saveEvents();
-
-  if (state.editingEventId === eventId) {
-    resetForm();
-  }
-
-  render();
+/** Deletes a saved event through the API, then removes it from client state. */
+async function deleteEvent(eventId) {
+  try {
+    await calendarRequest(`/api/events/${eventId}`, "DELETE");
+    state.events = state.events.filter(event => event.id !== eventId);
+    if (state.editingEventId === eventId) resetForm();
+    render();
+  } catch (error) { alert(error.message); }
 }
 
+/**
+ * Handles event creation, editing, custom-category creation, and form reset actions.
+ * Validation happens before API calls; the submit button is disabled during saves.
+ */
 function bindEventForm() {
   const form = document.getElementById("event-form");
   if (!form) return;
 
-  form.addEventListener("submit", (event) => {
+  document.getElementById("delete-event").addEventListener("click", () => {
+    if (state.editingEventId !== null) {
+      deleteEvent(state.editingEventId);
+    }
+  });
+
+  form.addEventListener("submit", async (event) => {
     event.preventDefault();
 
     const title = document.getElementById("event-title").value.trim();
@@ -1081,35 +1121,23 @@ function bindEventForm() {
       return;
     }
 
-    if (customCategoryValue) {
-      const exists = state.categories.some((item) => item.value === customCategoryValue.toLowerCase().replace(/\s+/g, "-"));
-      if (!exists) {
-        const slug = customCategoryValue.toLowerCase().replace(/\s+/g, "-");
-        state.categories.push({ value: slug, label: customCategoryValue });
-        saveCategories();
+    const submitButton = form.querySelector('button[type="submit"]');
+    if (submitButton) submitButton.disabled = true;
+    try {
+      const value = customCategoryValue ? customCategoryValue.toLowerCase().replace(/[^a-z0-9_-]+/g, "-") : category;
+      if (customCategoryValue && !getAllCategories().some(item => item.value === value)) {
+        const result = await calendarRequest("/api/categories", "POST", { value, label: customCategoryValue });
+        state.categories.push(result.category);
+        state.selectedCategories.add(value);
       }
-    }
-
-    const eventData = {
-      id: state.editingEventId || Date.now(),
-      title,
-      category: customCategoryValue ? customCategoryValue.toLowerCase().replace(/\s+/g, "-") : category,
-      date,
-      start,
-      end,
-      color
-    };
-
-    if (state.editingEventId) {
-      state.events = state.events.map((event) => (event.id === state.editingEventId ? eventData : event));
-    } else {
-      state.events.push(eventData);
-    }
-
-    saveEvents();
-    resetForm();
-    setSelectedDate(new Date(`${date}T00:00:00`));
-    render();
+      const id = state.editingEventId;
+      const result = await calendarRequest(id ? `/api/events/${id}` : "/api/events", id ? "PUT" : "POST", { title, date, start, end, color, category: value });
+      if (id) state.events = state.events.map(event => event.id === id ? result.event : event);
+      else state.events.push(result.event);
+      resetForm();
+      setSelectedDate(new Date(`${date}T00:00:00`));
+      render();
+    } catch (error) { alert(error.message); } finally { if (submitButton) submitButton.disabled = false; }
   });
 
   document.getElementById("cancel-edit").addEventListener("click", () => {
@@ -1117,6 +1145,10 @@ function bindEventForm() {
   });
 }
 
+/**
+ * Connects the planner's week and hour selectors to state, keeping the visible
+ * start and end hours at least one hour apart.
+ */
 function bindWeekPicker() {
   const picker = document.getElementById("week-picker");
   if (!picker) return;
@@ -1162,6 +1194,7 @@ function bindWeekPicker() {
   }
 }
 
+/** Formats a local Date as YYYY-MM-DD for task dates and API payloads. */
 function formatDateKey(date) {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, "0");
@@ -1169,6 +1202,7 @@ function formatDateKey(date) {
   return `${year}-${month}-${day}`;
 }
 
+/** Formats a numeric hour as a 12-hour label, including wraparound at midnight. */
 function formatHourLabel(hour) {
   const normalizedHour = ((hour % 24) + 24) % 24;
   const suffix = normalizedHour >= 12 ? "PM" : "AM";
@@ -1176,18 +1210,21 @@ function formatHourLabel(hour) {
   return `${displayHour}:00 ${suffix}`;
 }
 
+/** Converts an HH:mm value to minutes after midnight for ordering and arithmetic. */
 function timeToMinutes(timeString) {
   if (!timeString) return 0;
   const [hours, minutes] = timeString.split(":").map(Number);
   return hours * 60 + (minutes || 0);
 }
 
+/** Returns a copy of a date shifted by the requested number of calendar days. */
 function addDays(date, amount) {
   const result = new Date(date);
   result.setDate(result.getDate() + amount);
   return result;
 }
 
+/** Defines the task planner's selectable range: today through seven days ahead. */
 function getTodoDateBounds() {
   const minDate = new Date();
   minDate.setHours(0, 0, 0, 0);
@@ -1200,6 +1237,10 @@ function getTodoDateBounds() {
   };
 }
 
+/**
+ * Applies the current task date limits to the relevant inputs and moves the
+ * selected day back inside the permitted range when necessary.
+ */
 function applyTodoDateBounds() {
   const bounds = getTodoDateBounds();
   const minDate = new Date(`${bounds.min}T00:00:00`);
@@ -1237,6 +1278,10 @@ function applyTodoDateBounds() {
   }
 }
 
+/**
+ * Loads the signed-in user's tasks, validates the response, and separates active
+ * from completed items for the two task-list tabs.
+ */
 async function loadTodos() {
   const response = await fetch("/api/tasks");
   const result = await response.json();
@@ -1258,6 +1303,7 @@ async function loadTodos() {
     .map(toCompletedTodo);
 }
 
+/** Adds a validated YYYY-MM-DD completion date for grouping completed tasks. */
 function toCompletedTodo(item) {
   const completedAt = new Date(item.completedAt);
   if (!item.completedAt || Number.isNaN(completedAt.getTime())) {
@@ -1270,6 +1316,10 @@ function toCompletedTodo(item) {
   };
 }
 
+/**
+ * Maps the client task shape to the API's task/assignment schema, clearing fields
+ * that do not apply to the selected kind.
+ */
 function getTodoRequestBody(item) {
   return {
     type: item.isAssignment ? "assignment" : "task",
@@ -1283,6 +1333,7 @@ function getTodoRequestBody(item) {
   };
 }
 
+/** Rebuilds the assignment class selector while preserving its current selection. */
 function renderAssignmentClassOptions() {
   const select = document.getElementById("todo-class-id");
   if (!select) return;
@@ -1309,6 +1360,10 @@ function renderAssignmentClassOptions() {
   }
 }
 
+/**
+ * Persists task date changes in parallel, reporting an error in the task form if
+ * any update fails instead of treating a partial save as successful.
+ */
 async function saveTodos(tasks = state.todos) {
   try {
     await Promise.all(tasks.map(async (item) => {
@@ -1329,6 +1384,7 @@ async function saveTodos(tasks = state.todos) {
   }
 }
 
+/** Displays status or error feedback next to the task form. */
 function setTodoMessage(text, status = "") {
   const message = document.getElementById("todo-form-message");
   if (!message) return;
@@ -1337,6 +1393,10 @@ function setTodoMessage(text, status = "") {
   message.className = status ? `auth-message ${status}` : "auth-message";
 }
 
+/**
+ * Moves overdue personal tasks to today and saves those changes; assignments keep
+ * their due dates. The selected task-list date is also prevented from being stale.
+ */
 function advanceOverdueTodos() {
   const today = new Date();
   const todayStart = new Date(today.getFullYear(), today.getMonth(), today.getDate());
@@ -1371,6 +1431,7 @@ function advanceOverdueTodos() {
   }
 }
 
+/** Calculates the calendar date on which an assignment reminder should appear. */
 function getAssignmentReminderDate(dueDate, reminderDays) {
   if (!dueDate) return null;
 
@@ -1379,6 +1440,7 @@ function getAssignmentReminderDate(dueDate, reminderDays) {
   return formatDateKey(date);
 }
 
+/** Chooses the date used to place a task or assignment in lists and calendar views. */
 function getTodoDisplayDate(item) {
   if (item.isAssignment) {
     return item.reminderDate || item.date || item.dueDate || item.createdDate;
@@ -1387,10 +1449,15 @@ function getTodoDisplayDate(item) {
   return item.date;
 }
 
+/** Returns the best available due-date value for displaying an assignment. */
 function getAssignmentDueDate(item) {
   return item.dueDate || item.date || item.createdDate || null;
 }
 
+/**
+ * Builds the secondary task label, including assignment due/reminder details,
+ * overdue status, and an associated class when available.
+ */
 function buildTodoMetaText(item) {
   const dateLabel = new Date(`${item.date}T00:00:00`).toLocaleDateString(undefined, {
     month: "short",
@@ -1422,6 +1489,10 @@ function buildTodoMetaText(item) {
   return `Due ${dateLabel}`;
 }
 
+/**
+ * Switches the task form between personal-task and assignment fields, required
+ * inputs, date bounds, and matching add/edit labels.
+ */
 function toggleAssignmentFields() {
   const todoType = document.getElementById("todo-type");
   const assignmentFields = document.getElementById("assignment-fields");
@@ -1468,6 +1539,7 @@ function toggleAssignmentFields() {
   }
 }
 
+/** Loads an active task into the editor and opens the task tab if needed. */
 function startEditTodo(todoId) {
   const item = state.todos.find((entry) => entry.id === todoId);
   if (!item) return;
@@ -1486,11 +1558,13 @@ function startEditTodo(todoId) {
   renderAssignmentClassOptions();
   toggleAssignmentFields();
   document.getElementById("todo-cancel-edit").classList.remove("hidden");
+  document.getElementById("todo-delete-button").classList.remove("hidden");
   if (shouldOpenTodoTab) {
     render();
   }
 }
 
+/** Clears the task editor and restores its default personal-task add mode. */
 function resetTodoForm() {
   const form = document.getElementById("todo-form");
   if (!form) return;
@@ -1504,8 +1578,13 @@ function resetTodoForm() {
   document.getElementById("todo-class-id").value = "";
   toggleAssignmentFields();
   document.getElementById("todo-cancel-edit").classList.add("hidden");
+  document.getElementById("todo-delete-button").classList.add("hidden");
 }
 
+/**
+ * Persists a completion-state change, validates the returned task, and moves it
+ * between active and completed client lists only after the server confirms.
+ */
 async function updateTodoCompletion(todoId, isCompleted) {
   try {
     const response = await fetch(`/api/tasks/${todoId}/status`, {
@@ -1545,19 +1624,26 @@ async function updateTodoCompletion(todoId, isCompleted) {
   }
 }
 
+/** Marks an active task complete through the shared status-update flow. */
 function completeTodo(todoId) {
   updateTodoCompletion(todoId, true);
 }
 
+/** Reopens a completed task through the shared status-update flow. */
 function markTodoIncomplete(todoId) {
   updateTodoCompletion(todoId, false);
 }
 
+/**
+ * Deletes an active or completed task, then removes it from both local lists and
+ * resets the editor if that task was being edited.
+ */
 function deleteTodo(todoId) {
-  const item = state.todos.find((entry) => entry.id === todoId);
-  if (!item) return;
+  const itemExists = state.todos.some((entry) => entry.id === todoId)
+    || state.completedTodos.some((entry) => entry.id === todoId);
+  if (!itemExists) return;
 
-  fetch(`/api/tasks/${todoId}`, { method: "DELETE" })
+  return fetch(`/api/tasks/${todoId}`, { method: "DELETE" })
     .then(async (response) => {
       const result = await response.json();
       if (!response.ok) {
@@ -1565,6 +1651,8 @@ function deleteTodo(todoId) {
       }
 
       state.todos = state.todos.filter((entry) => entry.id !== todoId);
+      state.completedTodos = state.completedTodos.filter((entry) => entry.id !== todoId);
+      if (state.todoEditingId === todoId) resetTodoForm();
       render();
       setTodoMessage(result.message, "success");
     })
@@ -1575,6 +1663,7 @@ function deleteTodo(todoId) {
     });
 }
 
+/** Adds a task's optional notes to the supplied task-detail container. */
 function appendTodoNotes(container, item) {
   if (!item.notes) return;
 
@@ -1584,6 +1673,10 @@ function appendTodoNotes(container, item) {
   container.appendChild(notes);
 }
 
+/**
+ * Renders active tasks for the chosen day/week or groups completed tasks by
+ * completion date, applying the current task-kind filter to active items.
+ */
 function renderTodoList() {
   applyTodoDateBounds();
 
@@ -1688,7 +1781,13 @@ function renderTodoList() {
           reopenButton.className = "todo-button";
           reopenButton.textContent = "Mark incomplete";
           reopenButton.addEventListener("click", () => markTodoIncomplete(item.id));
-          actions.appendChild(reopenButton);
+
+          const deleteButton = document.createElement("button");
+          deleteButton.type = "button";
+          deleteButton.className = "todo-button";
+          deleteButton.textContent = "Delete";
+          deleteButton.addEventListener("click", () => deleteTodo(item.id));
+          actions.append(reopenButton, deleteButton);
 
           row.append(text, actions);
           items.appendChild(row);
@@ -1794,6 +1893,10 @@ function renderTodoList() {
   });
 }
 
+/**
+ * Connects task filters, date/view selectors, and task-form actions to the API.
+ * The form validates task versus assignment rules before creating or updating.
+ */
 function bindTodoControls() {
   const todoViewSelect = document.getElementById("todo-view-select");
   const todoDatePicker = document.getElementById("todo-date-picker");
@@ -1802,6 +1905,7 @@ function bindTodoControls() {
   const todoClassSelect = document.getElementById("todo-class-id");
   const todoForm = document.getElementById("todo-form");
   const todoCancelEdit = document.getElementById("todo-cancel-edit");
+  const todoDeleteButton = document.getElementById("todo-delete-button");
 
   if (todoType) {
     todoType.addEventListener("change", () => {
@@ -1966,6 +2070,14 @@ function bindTodoControls() {
     });
   }
 
+  if (todoDeleteButton) {
+    todoDeleteButton.addEventListener("click", () => {
+      if (state.todoEditingId !== null) {
+        deleteTodo(state.todoEditingId);
+      }
+    });
+  }
+
   if (todoCancelEdit) {
     todoCancelEdit.addEventListener("click", () => {
       resetTodoForm();
@@ -1973,6 +2085,7 @@ function bindTodoControls() {
   }
 }
 
+/** Sends the logout request and redirects to sign-in only after it succeeds. */
 function bindLogoutButton() {
   const logoutButton = document.getElementById("logout-button");
   if (!logoutButton) return;
@@ -1999,6 +2112,7 @@ function bindLogoutButton() {
   });
 }
 
+/** Displays status or error feedback next to the semester form. */
 function setSemesterMessage(text, status = "") {
   const message = document.getElementById("semester-form-message");
   if (!message) return;
@@ -2007,6 +2121,7 @@ function setSemesterMessage(text, status = "") {
   message.className = status ? `auth-message ${status}` : "auth-message";
 }
 
+/** Formats a YYYY-MM-DD semester date without parsing it as a UTC timestamp. */
 function formatSemesterDate(dateString) {
   const [year, month, day] = dateString.split("-").map(Number);
   return new Intl.DateTimeFormat(undefined, {
@@ -2016,6 +2131,10 @@ function formatSemesterDate(dateString) {
   }).format(new Date(year, month - 1, day));
 }
 
+/**
+ * Renders semester records with selection, editing, and deletion controls.
+ * Selecting a semester also makes it the default semester for new classes.
+ */
 function renderSemesters() {
   const list = document.getElementById("semester-list");
   if (!list) return;
@@ -2084,6 +2203,10 @@ function renderSemesters() {
   });
 }
 
+/**
+ * Rebuilds the class form's semester choices and disables submission when no
+ * valid semester is selected.
+ */
 function renderClassSemesterOptions() {
   const select = document.getElementById("class-semester");
   const submitButton = document.getElementById("class-submit-button");
@@ -2127,6 +2250,7 @@ function renderClassSemesterOptions() {
   submitButton.disabled = !select.value;
 }
 
+/** Loads semesters, chooses a valid default selection, and refreshes the list. */
 async function loadSemesters() {
   const response = await fetch("/api/semesters");
   const result = await response.json();
@@ -2145,6 +2269,7 @@ async function loadSemesters() {
   renderSemesters();
 }
 
+/** Loads class records and clears any prior class-loading error on success. */
 async function loadClasses() {
   const response = await fetch("/api/classes");
   const result = await response.json();
@@ -2160,6 +2285,10 @@ async function loadClasses() {
   state.classLoadError = null;
 }
 
+/**
+ * Renders class schedules and their semester/location details, or the relevant
+ * empty/error state when records cannot be displayed.
+ */
 function renderClasses() {
   const list = document.getElementById("class-list");
   if (!list) return;
@@ -2231,6 +2360,7 @@ function renderClasses() {
   });
 }
 
+/** Displays status or error feedback next to the class form. */
 function setClassMessage(text, status = "") {
   const message = document.getElementById("class-form-message");
   if (!message) return;
@@ -2239,6 +2369,7 @@ function setClassMessage(text, status = "") {
   message.className = status ? `auth-message ${status}` : "auth-message";
 }
 
+/** Clears the class editor and restores its add-mode controls and semester choice. */
 function resetClassForm() {
   const form = document.getElementById("class-form");
   if (!form) return;
@@ -2251,6 +2382,7 @@ function resetClassForm() {
   renderClassSemesterOptions();
 }
 
+/** Loads a class record and its selected meeting days into the class editor. */
 function startEditClass(classRecord) {
   state.editingClassId = classRecord.id;
   state.classFormSemesterId = classRecord.semesterId || state.selectedSemesterId;
@@ -2270,6 +2402,10 @@ function startEditClass(classRecord) {
   document.getElementById("class-name").focus();
 }
 
+/**
+ * Deletes a class after confirmation, removes its calendar entries, and clears
+ * class references from assignments that previously used it.
+ */
 async function deleteClass(classRecord) {
   if (!window.confirm(`Delete "${classRecord.name}"?`)) return;
 
@@ -2304,6 +2440,7 @@ async function deleteClass(classRecord) {
   }
 }
 
+/** Clears the semester editor and restores its create-mode labels and controls. */
 function resetSemesterForm() {
   const form = document.getElementById("semester-form");
   if (!form) return;
@@ -2315,6 +2452,7 @@ function resetSemesterForm() {
   document.getElementById("semester-cancel-edit").classList.add("hidden");
 }
 
+/** Loads a semester's name and date range into the semester editor. */
 function startEditSemester(semester) {
   state.editingSemesterId = semester.id;
   document.getElementById("semester-name").value = semester.name;
@@ -2327,6 +2465,10 @@ function startEditSemester(semester) {
   document.getElementById("semester-name").focus();
 }
 
+/**
+ * Deletes a semester after confirmation, detaches its classes, and chooses a
+ * remaining semester as the current default when possible.
+ */
 async function deleteSemester(semester) {
   if (!window.confirm(`Delete "${semester.name}"?`)) return;
 
@@ -2363,6 +2505,10 @@ async function deleteSemester(semester) {
   }
 }
 
+/**
+ * Handles semester creation and editing, then synchronizes class semester dates
+ * and selected defaults with the saved server response.
+ */
 function bindSemesterForm() {
   const form = document.getElementById("semester-form");
   const message = document.getElementById("semester-form-message");
@@ -2441,6 +2587,10 @@ function bindSemesterForm() {
   });
 }
 
+/**
+ * Handles class creation and editing, keeping related task class names and
+ * semester selections synchronized after a successful save.
+ */
 function bindClassForm() {
   const form = document.getElementById("class-form");
   const submitButton = document.getElementById("class-submit-button");
@@ -2516,9 +2666,11 @@ function bindClassForm() {
   });
 }
 
+/**
+ * Initializes default selections, binds UI controls, and starts loading each
+ * server-backed feature. Each loader reports its own failure to the relevant UI.
+ */
 function init() {
-  state.events = loadEvents();
-  state.categories = loadCategories();
   state.selectedCategories = new Set(getAllCategories().map((option) => option.value));
   state.todoSelectedDate = new Date();
   setSelectedDate(new Date());
@@ -2529,7 +2681,13 @@ function init() {
   bindSemesterForm();
   bindClassForm();
   bindCalendarControls();
-  bindEventForm();
+  const eventSubmit = document.querySelector('#event-form button[type="submit"]');
+  if (eventSubmit) eventSubmit.disabled = true;
+  loadCalendar().then(() => {
+    bindEventForm();
+    render();
+    if (eventSubmit) eventSubmit.disabled = false;
+  }).catch(error => { console.error(error); alert("Could not load calendar events. Please refresh."); });
   bindWeekPicker();
   bindTodoControls();
   render();

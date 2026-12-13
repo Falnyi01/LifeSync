@@ -1,17 +1,35 @@
 steps:
+  # Step 1: Install dependencies and run automated tests.
+  # If any test fails, the pipeline stops before deployment.
+  - name: node:22-bookworm-slim
+    id: Run automated tests
+    entrypoint: bash
+    args:
+      - -c
+      - npm ci && npm test
+
+  # Step 2: Build the Docker image.
+  # Tag the image using the Git commit SHA for version tracking.
   - name: gcr.io/cloud-builders/docker
+    id: Build Docker image
     args:
       - build
       - -t
       - ${_AR_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPOSITORY}/lifesync:$COMMIT_SHA
       - .
 
+  # Step 3: Push the Docker image to Google Artifact Registry.
   - name: gcr.io/cloud-builders/docker
+    id: Push Docker image
     args:
       - push
       - ${_AR_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPOSITORY}/lifesync:$COMMIT_SHA
 
+  # Step 4: Deploy the Docker image to Google Cloud Run.
+  # Configure the application port, environment variables,
+  # public access, instance limit, and session secret.
   - name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    id: Deploy to Cloud Run
     entrypoint: gcloud
     args:
       - run
@@ -27,9 +45,11 @@ steps:
       - --set-env-vars=NODE_ENV=production,LIFESYNC_DATABASE_PATH=/tmp/lifesync.db
       - --set-secrets=SESSION_SECRET=lifesync-session-secret:latest
 
+# Store build logs in Google Cloud Logging.
 options:
   logging: CLOUD_LOGGING_ONLY
 
+# Define reusable configuration variables.
 substitutions:
   _REGION: us-central1
   _AR_REGION: us
